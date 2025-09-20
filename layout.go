@@ -12,15 +12,26 @@ type Size struct {
 	Height int
 }
 
+type Position struct {
+	X int
+	Y int
+}
+type Coordinates struct {
+	X      int
+	Y      int
+	Width  int
+	Height int
+}
+
 type BubbleLayoutMsg struct {
-	size map[ID]*Size
+	size map[ID]*Coordinates
 }
 
 // Size returns the size allocated for a view.
-func (l BubbleLayoutMsg) Size(id ID) (Size, error) {
+func (l BubbleLayoutMsg) Size(id ID) (Coordinates, error) {
 	s, ok := l.size[id]
 	if !ok {
-		return Size{}, fmt.Errorf("view not registered")
+		return Coordinates{}, fmt.Errorf("view not registered")
 	}
 	return *s, nil
 }
@@ -227,16 +238,23 @@ type Grid [][]layout
 
 func (g Grid) makeMessage(wDims, hDims []int) BubbleLayoutMsg {
 	msg := BubbleLayoutMsg{
-		size: make(map[ID]*Size),
+		size: make(map[ID]*Coordinates),
 	}
 
 	// to avoid double counting spanning cells, keep track of which rows and column was used to process a layout size.
 	idRow := make(map[ID]int)
 	idCol := make(map[ID]int)
+	currentRowPosition := 0
 	for rowIdx, row := range g {
+		currentColPosition := 0
 		for colIdx, l := range row {
 			if _, ok := msg.size[l.id]; !ok {
-				msg.size[l.id] = &Size{}
+				msg.size[l.id] = &Coordinates{
+					X:      currentColPosition,
+					Y:      currentRowPosition,
+					Width:  0,
+					Height: 0,
+				}
 			}
 			if _, ok := idRow[l.id]; !ok {
 				idRow[l.id] = rowIdx
@@ -250,7 +268,9 @@ func (g Grid) makeMessage(wDims, hDims []int) BubbleLayoutMsg {
 			if idCol[l.id] == colIdx {
 				msg.size[l.id].Height += hDims[rowIdx]
 			}
+			currentColPosition += wDims[colIdx]
 		}
+		currentRowPosition += hDims[rowIdx]
 	}
 	return msg
 }
@@ -325,6 +345,7 @@ type BubbleLayout interface {
 	Wrap()
 	Resize(width, height int) BubbleLayoutMsg
 	Validate() error
+	GetCellPositions(sizes BubbleLayoutMsg) (map[ID]Coordinates, error)
 }
 
 // NewWithConstraints creates a new BubbleLayout with the given size constraints.
@@ -352,6 +373,34 @@ type bubbleLayout struct {
 	resizeCache Grid
 	hPref       PreferenceGroup
 	wPref       PreferenceGroup
+}
+
+func (bl *bubbleLayout) GetCellPositions(sizes BubbleLayoutMsg) (map[ID]Coordinates, error) {
+	positions := make(map[ID]Coordinates)
+
+	rowStart := 0
+	for _, rowLayout := range bl.layouts {
+		colStart := 0
+		rowSize := 0
+		for _, cell := range rowLayout {
+			if cell.id > 0 {
+				cellSize, err := sizes.Size(cell.id)
+				rowSize = cellSize.Height
+				if err == nil {
+					positions[cell.id] = Coordinates{
+						X:      colStart,
+						Y:      rowStart,
+						Width:  cellSize.Width,
+						Height: cellSize.Height,
+					}
+					colStart = colStart + cellSize.Width
+				}
+			}
+		}
+		rowStart = rowStart + rowSize
+	}
+
+	return positions, nil
 }
 
 // MaybeAdd is like Add but returns an error if the string cannot be parsed into a valid Cell or Dock.
